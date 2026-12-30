@@ -104,12 +104,14 @@ OrderView OrderLedger::view(OrderId id) const {
   v.remaining = e.remaining;
   v.filled = e.filled;
   v.oco_reduced = e.oco_reduced;
+  v.levels_walked = e.levels_walked;
   v.effective_live_ns = e.effective_live_ns;
   v.effective_cancel_ns = e.effective_cancel_ns;
   v.elected_ns = e.elected_ns;
   v.elected_ts_event = e.elected_ts_event;
   v.trigger_price = e.trigger_price;
   v.limit_price = e.limit_price;
+  v.queue_ahead_at_arrival = e.queue_ahead_at_arrival;
   return v;
 }
 

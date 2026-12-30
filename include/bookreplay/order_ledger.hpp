@@ -51,12 +51,14 @@ class OrderLedger {
     std::uint32_t remaining = 0;
     std::uint32_t filled = 0;
     std::uint32_t oco_reduced = 0;
+    std::uint32_t levels_walked = 0;
     std::int64_t effective_live_ns = 0;
     std::int64_t effective_cancel_ns = kNever;
     std::int64_t elected_ns = kNever;
     std::int64_t elected_ts_event = kNever;
     std::int64_t trigger_price = 0;
     std::int64_t limit_price = 0;
+    std::uint64_t queue_ahead_at_arrival = 0;
     bool elected = false;
   };
 

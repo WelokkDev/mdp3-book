@@ -53,6 +53,7 @@ add_library(bookreplay
   src/order.cpp
   src/order_ledger.cpp
   src/queue_positions.cpp
+  src/queue_replay.cpp
   src/replay.cpp
   src/session_gate.cpp
   src/trade_source.cpp

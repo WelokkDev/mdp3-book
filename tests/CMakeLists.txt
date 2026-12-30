@@ -25,6 +25,7 @@ add_executable(bookreplay_tests
   test_naked_window.cpp
   test_order.cpp
   test_queue_positions.cpp
+  test_queue_replay.cpp
   test_replay.cpp
   test_replay_invariants.cpp
   test_session_gate.cpp
@@ -39,6 +40,11 @@ target_compile_definitions(bookreplay_tests PRIVATE
   BOOKREPLAY_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
 )
 bookreplay_set_warnings(bookreplay_tests)
+# The typed tests instantiate the engine once for each book. MSVC puts every
+# instantiated function in a section of its own and its default object format
+# stops at 65,279 of them (C1128). Not seen to fail: this lifts the limit
+# rather than find out where it is.
+target_compile_options(bookreplay_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/bigobj>)
 
 # Counting allocations replaces operator new for the whole binary, which would
 # hide a mismatched new and delete from ASan in every other test.

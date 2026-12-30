@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "dbn_encoder.hpp"
@@ -125,6 +126,12 @@ class StreamBuilder {
     return *this;
   }
 
+  /// The venue's own clear, mid-session, where `clear` opens a snapshot.
+  StreamBuilder& clear_now() {
+    push('R', Side::kNone, 0, kUndefPrice, 0);
+    return *this;
+  }
+
   StreamBuilder& add(std::uint64_t order_id, Side side, std::int64_t price, std::uint32_t size) {
     push('A', side, order_id, price, size);
     return *this;
@@ -200,6 +207,10 @@ class StreamBuilder {
 
   [[nodiscard]] std::uint32_t instrument_id() const noexcept { return instrument_id_; }
 
+  [[nodiscard]] std::uint64_t next_ts_event() const noexcept {
+    return base_ts_ + seq_ * std::uint64_t{1'000'000};
+  }
+
  private:
   MboMsg& push(char action, Side side, std::uint64_t order_id, std::int64_t price,
                std::uint32_t size) {
@@ -208,7 +219,7 @@ class StreamBuilder {
     r.hd.rtype = kRTypeMbo;
     r.hd.publisher_id = 1;
     r.hd.instrument_id = instrument_id_;
-    r.hd.ts_event = base_ts_ + seq_ * 1'000'000;
+    r.hd.ts_event = next_ts_event();
     r.order_id = order_id;
     r.price = price;
     r.size = size;
@@ -229,6 +240,24 @@ class StreamBuilder {
   std::uint32_t seq_ = 1;
   std::vector<MboMsg> records_;
 };
+
+/// Gives an event's records one `ts_event`, as the venue does. A snapshot that
+/// begins inside an event ends it.
+[[nodiscard]] inline std::vector<MboMsg> as_events(std::vector<MboMsg> records) {
+  std::unordered_map<std::uint32_t, std::uint64_t> open;
+  for (MboMsg& rec : records) {
+    if (has_flag(rec, kFlagSnapshot)) {
+      open.erase(rec.hd.instrument_id);
+      continue;
+    }
+    const auto it = open.try_emplace(rec.hd.instrument_id, rec.hd.ts_event).first;
+    rec.hd.ts_event = it->second;
+    if (is_event_boundary(rec)) {
+      open.erase(it);
+    }
+  }
+  return records;
+}
 
 /// A two-sided book with a one-tick spread.
 inline StreamBuilder opening_snapshot() {

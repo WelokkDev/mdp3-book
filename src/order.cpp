@@ -78,6 +78,8 @@ const char* order_status_name(OrderStatus s) noexcept {
       return "oco_cancelled";
     case OrderStatus::kRejected:
       return "rejected";
+    case OrderStatus::kVoided:
+      return "voided";
   }
   return "?";
 }
@@ -92,6 +94,14 @@ const char* fill_reason_name(FillReason r) noexcept {
       return "stop_elected";
     case FillReason::kStopLimitThrough:
       return "stop_limit_through";
+    case FillReason::kQueueReached:
+      return "queue_reached";
+    case FillReason::kAggressorRested:
+      return "aggressor_rested";
+    case FillReason::kCrossed:
+      return "crossed";
+    case FillReason::kMarketableLimit:
+      return "marketable_limit";
   }
   return "?";
 }

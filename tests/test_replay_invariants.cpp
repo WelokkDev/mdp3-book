@@ -453,6 +453,7 @@ TEST(Digest, IgnoresStructPaddingSoTwoEqualFillsAlwaysAgree) {
   dirty.remaining = clean.remaining;
   dirty.print_size = clean.print_size;
   dirty.sequence = clean.sequence;
+  dirty.walk_level = clean.walk_level;
   dirty.side = clean.side;
   dirty.aggressor = clean.aggressor;
   dirty.reason = clean.reason;

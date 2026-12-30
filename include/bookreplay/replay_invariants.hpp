@@ -40,6 +40,7 @@ inline void fnv_mix(std::uint64_t& h, std::uint64_t value) noexcept {
     fnv_mix(h, f.remaining);
     fnv_mix(h, f.print_size);
     fnv_mix(h, f.sequence);
+    fnv_mix(h, f.walk_level);
     fnv_mix(h, static_cast<std::uint64_t>(static_cast<unsigned char>(f.side)));
     fnv_mix(h, static_cast<std::uint64_t>(static_cast<unsigned char>(f.aggressor)));
     fnv_mix(h, static_cast<std::uint64_t>(f.reason));

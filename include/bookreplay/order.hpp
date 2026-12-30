@@ -40,6 +40,7 @@ enum class OrderStatus : std::uint8_t {
   kCancelled,
   kOcoCancelled,
   kRejected,
+  kVoided,  ///< trading stopped, or the book was cleared, under it
 };
 
 enum class FillReason : std::uint8_t {
@@ -47,6 +48,10 @@ enum class FillReason : std::uint8_t {
   kLimitThrough,
   kStopElected,
   kStopLimitThrough,
+  kQueueReached,     ///< traded at its price, past what was queued ahead
+  kAggressorRested,  ///< from what an aggressor had left when it came to rest
+  kCrossed,          ///< from an order that came to rest without trading
+  kMarketableLimit,  ///< displayed depth taken on arrival or election
 };
 
 class Latency {
@@ -145,6 +150,8 @@ struct Fill {
   std::uint32_t remaining = 0;
   std::uint32_t print_size = 0;
   std::uint32_t sequence = 0;
+  /// The level of displayed depth it took, 1 at the touch; 0 if it took none.
+  std::uint32_t walk_level = 0;
   Side side = Side::kNone;
   Side aggressor = Side::kNone;  ///< kNone is an auction or implied print
   FillReason reason = FillReason::kMarket;
@@ -159,6 +166,7 @@ struct OrderView {
   std::uint32_t remaining = 0;
   std::uint32_t filled = 0;
   std::uint32_t oco_reduced = 0;
+  std::uint32_t levels_walked = 0;
   std::int64_t effective_live_ns = 0;
   std::int64_t effective_cancel_ns = kNever;
   std::int64_t elected_ns = kNever;
@@ -166,6 +174,8 @@ struct OrderView {
   std::int64_t elected_ts_event = kNever;
   std::int64_t trigger_price = 0;
   std::int64_t limit_price = 0;
+  /// 0 for an order that never rested, and from an engine that keeps no book.
+  std::uint64_t queue_ahead_at_arrival = 0;
 };
 
 [[nodiscard]] constexpr Side opposite(Side s) noexcept {
@@ -188,12 +198,15 @@ struct OrderView {
 
 /// A fill an order took resting, where the other side came to it.
 [[nodiscard]] constexpr bool is_passive(FillReason r) noexcept {
-  return r == FillReason::kLimitThrough || r == FillReason::kStopLimitThrough;
+  return r == FillReason::kLimitThrough || r == FillReason::kStopLimitThrough ||
+         r == FillReason::kQueueReached || r == FillReason::kAggressorRested ||
+         r == FillReason::kCrossed;
 }
 
 [[nodiscard]] constexpr bool is_terminal(OrderStatus s) noexcept {
   return s == OrderStatus::kFilled || s == OrderStatus::kCancelled ||
-         s == OrderStatus::kOcoCancelled || s == OrderStatus::kRejected;
+         s == OrderStatus::kOcoCancelled || s == OrderStatus::kRejected ||
+         s == OrderStatus::kVoided;
 }
 
 /// Throws unless every price field the type uses is set and every one it
