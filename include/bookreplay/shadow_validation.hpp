@@ -60,6 +60,8 @@ enum class ModifyRule : std::uint8_t {
 inline constexpr std::size_t kModifyRules =
     static_cast<std::size_t>(ModifyRule::kAlwaysRequeue) + 1;
 
+[[nodiscard]] const char* modify_rule_name(ModifyRule rule) noexcept;
+
 /// Why the accounting and the venue disagreed about one order in one event.
 enum class ShadowCause : std::uint8_t {
   /// The venue withdrew the order where no print of the event had reached. It
@@ -82,6 +84,8 @@ enum class ShadowCause : std::uint8_t {
 
 inline constexpr std::size_t kShadowCauses =
     static_cast<std::size_t>(ShadowCause::kUnexplained) + 1;
+
+[[nodiscard]] const char* shadow_cause_name(ShadowCause cause) noexcept;
 
 struct ShadowScore {
   /// Twin-events: an order whose price a print reached or went through, or

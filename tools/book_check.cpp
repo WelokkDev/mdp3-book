@@ -3,10 +3,8 @@
 // the instrument is trading. Given the definition schema, it also checks every
 // price against its own instrument's tick.
 
-#include "bookreplay/book.hpp"
 #include "bookreplay/dbn_reader.hpp"
 #include "bookreplay/definition.hpp"
-#include "bookreplay/fast_book.hpp"
 #include "bookreplay/invariants.hpp"
 
 #include <algorithm>
@@ -15,7 +13,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <iterator>
-#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -24,6 +21,7 @@
 
 #include "books.hpp"
 #include "cli.hpp"
+#include "session.hpp"
 
 namespace {
 
@@ -51,51 +49,6 @@ int usage() {
       "                  [--book reference|fast]\n",
       stderr);
   return 2;
-}
-
-/// Without this, the next day's status file merges without complaint: it opens
-/// by carrying every instrument forward at the prior evening's open, two hours
-/// inside this file, so the run checks that tail, exits 0, and never trips the
-/// "no boundary was checked" warning below. The previous day's file already
-/// fails loudly on its own.
-void require_coverage(const DbnMetadata& status, const DbnMetadata& mbo) {
-  constexpr std::uint64_t kOpenEnded = std::numeric_limits<std::uint64_t>::max();
-  if (status.schema && *status.schema != kSchemaStatus) {
-    throw BookreplayError("expected the status schema (" + std::to_string(kSchemaStatus) +
-                          "), found schema " + std::to_string(*status.schema));
-  }
-  if (status.dataset != mbo.dataset) {
-    throw BookreplayError("the status file is from dataset " + status.dataset + ", not " +
-                          mbo.dataset);
-  }
-  if (status.start > mbo.start) {
-    throw BookreplayError(
-        "the status file starts later than the mbo file; the records before it would be gated "
-        "out and still report ok");
-  }
-  if (status.end.value_or(kOpenEnded) < mbo.end.value_or(kOpenEnded)) {
-    throw BookreplayError(
-        "the status file ends earlier than the mbo file; the records after it would be gated "
-        "out and still report ok");
-  }
-}
-
-std::vector<StatusMsg> read_status(const std::string& path, const DbnMetadata& mbo_meta) {
-  DbnReader reader{std::filesystem::path{path}};
-  require_coverage(reader.metadata(), mbo_meta);
-  std::vector<StatusMsg> out;
-  while (const RecordHeader* hd = reader.next()) {
-    if (const StatusMsg* status = record_cast<StatusMsg>(*hd)) {
-      out.push_back(*status);
-    }
-  }
-  // The venue changes state at ts_event, so that is the merge key. The file
-  // arrives in ts_recv order, which trails it by 9-143 ms and agrees on
-  // ordering today; sorting says which of the two this depends on.
-  std::stable_sort(out.begin(), out.end(), [](const StatusMsg& a, const StatusMsg& b) {
-    return a.hd.ts_event < b.hd.ts_event;
-  });
-  return out;
 }
 
 struct DefinitionReport {
@@ -400,13 +353,9 @@ int run(const Options& opts) {
     definitions.emplace();
   }
 
-  if (opts.book == BookChoice::kFast) {
-    FastBook book;
-    set_tick_sizes(book, catalog);
+  return with_book(opts.book, catalog, [&](auto& book) {
     return replay(book, reader, opts, statuses, catalog, definitions);
-  }
-  Book book;
-  return replay(book, reader, opts, statuses, catalog, definitions);
+  });
 }
 
 }  // namespace

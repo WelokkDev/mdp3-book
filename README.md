@@ -6,7 +6,9 @@ Over five NQ trading days the rebuilt book holds every invariant, and its top
 ten levels match the venue's own `mbp-10` at every event boundary. A second
 book, built for speed, applies a day in just over a quarter of the time and
 never differs from the first. Two fill engines run on top: one sees only the
-trade prints, and one holds each order at its place in the rebuilt queue.
+trade prints, and one holds each order at its place in the rebuilt queue,
+which [predicts the venue's real fills](#against-the-venue) lot for lot in 99.6%
+of 3,064,251 comparisons and leaves none of the rest unexplained.
 
 ## Why
 
@@ -85,8 +87,8 @@ increase queues at the tail, and a size that shrinks or holds keeps its place.
 An iceberg refreshing its displayed tranche looks like a shrink in aggregate and
 still queues at the tail. The fill in front of the M separates the two: after an
 F, the M keeps priority only if its size is exactly what the fill left behind.
-Level totals are the same either way, so only the order of the venue's fills can
-test the rule.
+Level totals are the same either way, so only the order of the
+[venue's fills](#against-the-venue) can test the rule.
 
 Each order is stamped from a counter as it is queued or re-queued, so a level's
 queue ascends by stamp. That lets something outside the book hold a place in it
@@ -163,6 +165,36 @@ band, which is the product's and so has no default.
 - Hidden and implied liquidity are not in the feed. What an iceberg fills beyond
   its display counts as behind every displayed order.
 
+### Against the venue
+
+`fill_shadow` gives every order added in continuous trading a twin at its own
+place in the queue, blind to that order's own records. What the engine's
+accounting brings the twin is the prediction; the order's real fills are the
+truth. On NQU6 over the five days, per order and event:
+
+| | |
+|---|---:|
+| Compared | 3,064,251 |
+| Agree lot for lot | 3,051,104 |
+| Reached, but withdrawn by the venue instead of filled | 11,169 |
+| Withdrawn where no print had reached | 1,973 |
+| Two icebergs refreshed in one event | 5 |
+| Unexplained | 0 |
+
+The withdrawals look like CME's self-match prevention. The test is lopsided: a
+filled order's own print always reaches its twin, so counting too much as ahead
+shows only on the 11,169, and how much a trade-through brings is not tested.
+
+The tool fails on anything unexplained. Faults planted by hand on 2026-08-26:
+
+| Fault | Unexplained |
+|---|---:|
+| Fast book re-queues every modify | 2,326 |
+| Any reach fills the whole order | 10,133 |
+| Trade-throughs are never seen | 259 |
+| Every other fill counts as ahead | 1,452 |
+| A trade-through is sized as one lot, or as everything | 0, not caught |
+
 ## Throughput
 
 On 2026-08-26, 20,131,692 records, one core of an Apple M5 Pro, AppleClang 21,
@@ -220,7 +252,15 @@ ctest --preset debug
 `book_check` and `book_diff` take `--book fast`, which needs `--definition` for
 its ticks and stops at the first off-grid price, where the reference counts them.
 `book_oracle DAY.mbo.dbn.zst --definition DAY.definition.dbn.zst` compares the
-two books.
+two books. `replay_demo --engine queue` runs a script of orders.
+
+```sh
+build/release/tools/fill_shadow DAY.mbo.dbn.zst --status DAY.status.dbn.zst \
+    --definition DAY.definition.dbn.zst --instrument N
+```
+
+The corpus is not in the tree, so the test suite runs the tools on a synthetic
+day.
 
 The benchmarks are off by default, since they fetch Google Benchmark. Given no
 file they replay a synthetic stream, and those numbers describe the generator,

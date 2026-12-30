@@ -1,35 +1,52 @@
+// Runs a script of orders through one of the two fill engines: `Replay`, which
+// sees only the prints, or `QueueReplay`, which rebuilds the book and fills an
+// order from its place in the queue.
+
+#include "bookreplay/dbn.hpp"
 #include "bookreplay/dbn_reader.hpp"
 #include "bookreplay/definition.hpp"
+#include "bookreplay/mbo_source.hpp"
 #include "bookreplay/naked_window.hpp"
 #include "bookreplay/order.hpp"
+#include "bookreplay/queue_replay.hpp"
 #include "bookreplay/replay.hpp"
 #include "bookreplay/trade_source.hpp"
 
-#include <cerrno>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "books.hpp"
 #include "cli.hpp"
+#include "reports.hpp"
+#include "session.hpp"
 
 namespace {
 
 using namespace bookreplay;
 using namespace bookreplay::tools;
 
+enum class Engine : std::uint8_t { kTrades, kQueue };
+
 struct Options {
   std::string path;
   std::string definition_path;
+  std::string status_path;
   std::string orders_path;
+  Engine engine = Engine::kTrades;
+  BookChoice book = BookChoice::kReference;
+  ArrivalClock clock = ArrivalClock::kVenue;
   std::int64_t entry_ns = -1;
   std::int64_t arm_ns = -1;
   std::int64_t cancel_ns = -1;
+  std::int64_t protection_ticks = -1;
   std::int64_t stop_ticks = 0;
   std::uint32_t instrument_id = kAnyInstrument;
   std::size_t reserve_fills = 4096;
@@ -38,6 +55,7 @@ struct Options {
   bool stats = false;
   bool full_remaining = false;
   bool both_sides = false;
+  bool credit_crossings = false;
 };
 
 int usage() {
@@ -47,6 +65,11 @@ int usage() {
       "                   --entry-ns N --arm-ns N --cancel-ns N [--orders FILE.tsv]\n"
       "                   [--reserve-fills N] [--full-remaining] [--both-sides] [--stats]\n"
       "                   [--sweep-entry-ns a,b,c | --naked-window --stop-ticks N]\n"
+      "                   [--engine trades]\n"
+      "       replay_demo FILE.mbo.dbn[.zst] --engine queue --status FILE.dbn[.zst]\n"
+      "                   --protection-ticks N [--book reference|fast] [--clock venue|capture]\n"
+      "                   [--credit-crossings]\n"
+      "                   and the options above, but for --full-remaining and --both-sides\n"
       "\n"
       "order script columns, whitespace separated, '#' comments:\n"
       "  live_from_ns id type side qty [trigger_ticks [limit_ticks [oco [latency]]]]\n"
@@ -54,26 +77,6 @@ int usage() {
       "  side    bid|ask\n"
       "  latency entry|arm, default entry\n");
   return 2;
-}
-
-bool parse_i64(const char* text, std::int64_t& out) {
-  errno = 0;
-  char* end = nullptr;
-  out = std::strtoll(text, &end, 10);
-  return end != text && *end == '\0' && errno == 0;
-}
-
-bool parse_list(const char* text, std::vector<std::int64_t>& out) {
-  std::stringstream stream{text};
-  std::string item;
-  while (std::getline(stream, item, ',')) {
-    std::int64_t value = 0;
-    if (!parse_i64(item.c_str(), value)) {
-      return false;
-    }
-    out.push_back(value);
-  }
-  return !out.empty();
 }
 
 bool parse_type(const std::string& text, OrderType& out) {
@@ -184,19 +187,14 @@ std::vector<Order> read_orders(const std::string& path) {
   return orders;
 }
 
-const InstrumentDefinition& definition_of(const InstrumentCatalog& catalog,
-                                          std::uint32_t instrument_id) {
-  if (const InstrumentDefinition* def = catalog.find(instrument_id)) {
-    return *def;
+void print_fills(std::span<const Fill> fills, bool with_walk_level) {
+  std::string out = fill_columns(with_walk_level);
+  out += '\n';
+  for (const Fill& f : fills) {
+    append_fill(out, f, with_walk_level);
+    out += '\n';
   }
-  std::string defined;
-  for (const std::uint32_t id : catalog.instruments()) {
-    defined += defined.empty() ? "; it defines " : ", ";
-    defined += std::to_string(id) + " " + catalog.at(id).raw_symbol;
-  }
-  throw DefinitionError("instrument " + std::to_string(instrument_id) +
-                        " is not in the definition file" +
-                        (defined.empty() ? std::string{", which defines nothing"} : defined));
+  std::fwrite(out.data(), 1, out.size(), stdout);
 }
 
 std::unique_ptr<TradeSource> open_source(const Options& opts) {
@@ -215,21 +213,6 @@ ReplayConfig make_config(const Options& opts, TickScale scale, std::int64_t entr
     config.no_aggressor = NoAggressorPolicy::kBothSides;
   }
   return config;
-}
-
-void print_fill_header() {
-  std::printf(
-      "seq\torder_id\toco\tts_ns\tts_event\tprice\tprice_ticks\tqty\tremaining\tprint_size\t"
-      "sequence\tside\taggressor\treason\n");
-}
-
-void print_fill(const Fill& f) {
-  std::printf("%llu\t%llu\t%u\t%lld\t%lld\t%lld\t%lld\t%u\t%u\t%u\t%u\t%s\t%s\t%s\n",
-              static_cast<unsigned long long>(f.seq), static_cast<unsigned long long>(f.order_id),
-              f.oco_group, static_cast<long long>(f.ts_ns), static_cast<long long>(f.ts_event),
-              static_cast<long long>(f.price), static_cast<long long>(f.price_ticks), f.qty,
-              f.remaining, f.print_size, f.sequence, side_name(f.side), side_name(f.aggressor),
-              fill_reason_name(f.reason));
 }
 
 void stat_row(const char* label, const char* name, std::uint64_t value) {
@@ -282,6 +265,75 @@ std::vector<Fill> run_once(const Options& opts, TickScale scale, std::int64_t en
   return out;
 }
 
+void print_queue_stats(const QueueReplayStats& q, const char* label) {
+  each_queue_stat(q,
+                  [label](const char* name, std::uint64_t value) { stat_row(label, name, value); });
+}
+
+template <typename B>
+std::vector<Fill> run_queue(B& book, const Options& opts, TickScale scale, std::int64_t entry_ns,
+                            std::span<const StatusMsg> statuses, const std::vector<Order>& orders,
+                            const char* stats_label) {
+  QueueReplayConfig config{.latency = Latency{entry_ns, opts.arm_ns, opts.cancel_ns},
+                           .scale = scale,
+                           .protection = ProtectionBand{opts.protection_ticks},
+                           .instrument_id = opts.instrument_id};
+  config.arrival_clock = opts.clock;
+  config.credit_crossings = opts.credit_crossings;
+  config.reserve_fills_per_advance = opts.reserve_fills;
+  QueueReplay<B> replay{book, std::make_unique<DbnMboSource>(std::filesystem::path{opts.path}),
+                        statuses, config};
+  for (const Order& o : orders) {
+    replay.submit(o);
+  }
+  const std::span<const Fill> fills = replay.advance_to(kNever);
+  const std::vector<Fill> out{fills.begin(), fills.end()};
+  if (replay.status_records() == 0) {
+    std::fputs(
+        "replay_demo: the status file never describes this instrument, so nothing could rest\n",
+        stderr);
+  }
+  if (stats_label != nullptr) {
+    print_queue_stats(replay.stats(), stats_label);
+  }
+  return out;
+}
+
+std::vector<Fill> run_queue_once(const Options& opts, TickScale scale, std::int64_t entry_ns,
+                                 const InstrumentCatalog& catalog,
+                                 std::span<const StatusMsg> statuses,
+                                 const std::vector<Order>& orders, const char* stats_label) {
+  return with_book(opts.book, catalog, [&](auto& book) {
+    return run_queue(book, opts, scale, entry_ns, statuses, orders, stats_label);
+  });
+}
+
+void print_sweep_header() {
+  std::printf("entry_ns\tfills\tfilled_qty\tfirst_fill_ts\tlast_fill_ts\n");
+}
+
+void print_sweep_row(std::int64_t entry_ns, std::span<const Fill> fills) {
+  std::uint64_t qty = 0;
+  for (const Fill& f : fills) {
+    qty += f.qty;
+  }
+  std::printf("%lld\t%zu\t%llu\t%lld\t%lld\n", static_cast<long long>(entry_ns), fills.size(),
+              static_cast<unsigned long long>(qty),
+              static_cast<long long>(fills.empty() ? 0 : fills.front().ts_ns),
+              static_cast<long long>(fills.empty() ? 0 : fills.back().ts_ns));
+}
+
+int run_queue_sweep(const Options& opts, TickScale scale, const InstrumentCatalog& catalog,
+                    std::span<const StatusMsg> statuses, const std::vector<Order>& orders) {
+  print_sweep_header();
+  for (const std::int64_t entry_ns : opts.sweep) {
+    const std::string label = std::to_string(entry_ns) + "\t";
+    print_sweep_row(entry_ns, run_queue_once(opts, scale, entry_ns, catalog, statuses, orders,
+                                             opts.stats ? label.c_str() : nullptr));
+  }
+  return 0;
+}
+
 int run_sweep(const Options& opts, TickScale scale, const std::vector<Order>& orders) {
   std::unique_ptr<TradeSource> source = open_source(opts);
   const std::vector<Tick> day = collect(*source);
@@ -291,22 +343,14 @@ int run_sweep(const Options& opts, TickScale scale, const std::vector<Order>& or
     print_source_stats(source->stats(), "");
   }
 
-  std::printf("entry_ns\tfills\tfilled_qty\tfirst_fill_ts\tlast_fill_ts\n");
+  print_sweep_header();
   for (const std::int64_t entry_ns : opts.sweep) {
     Replay replay{std::make_unique<TickSpanSource>(day), make_config(opts, scale, entry_ns)};
     for (const Order& o : orders) {
       replay.submit(o);
     }
     const std::span<const Fill> fills = replay.advance_to(kNever);
-
-    std::uint64_t qty = 0;
-    for (const Fill& f : fills) {
-      qty += f.qty;
-    }
-    std::printf("%lld\t%zu\t%llu\t%lld\t%lld\n", static_cast<long long>(entry_ns), fills.size(),
-                static_cast<unsigned long long>(qty),
-                static_cast<long long>(fills.empty() ? 0 : fills.front().ts_ns),
-                static_cast<long long>(fills.empty() ? 0 : fills.back().ts_ns));
+    print_sweep_row(entry_ns, fills);
     if (opts.stats) {
       const std::string label = std::to_string(entry_ns) + "\t";
       print_replay_stats(replay.stats(), label.c_str());
@@ -390,6 +434,34 @@ int main(int argc, char** argv) {
       if (!parse_i64(argv[++i], opts.stop_ticks)) {
         return usage();
       }
+    } else if (arg == "--protection-ticks" && has_value) {
+      if (!parse_i64(argv[++i], opts.protection_ticks) || opts.protection_ticks < 0) {
+        return usage();
+      }
+    } else if (arg == "--status" && has_value) {
+      opts.status_path = argv[++i];
+    } else if (arg == "--engine" && has_value) {
+      const char* name = argv[++i];
+      if (std::strcmp(name, "queue") == 0) {
+        opts.engine = Engine::kQueue;
+      } else if (std::strcmp(name, "trades") == 0) {
+        opts.engine = Engine::kTrades;
+      } else {
+        return usage();
+      }
+    } else if (arg == "--book" && has_value) {
+      if (!parse_book(argv[++i], opts.book)) {
+        return usage();
+      }
+    } else if (arg == "--clock" && has_value) {
+      const char* name = argv[++i];
+      if (std::strcmp(name, "capture") == 0) {
+        opts.clock = ArrivalClock::kCapture;
+      } else if (std::strcmp(name, "venue") == 0) {
+        opts.clock = ArrivalClock::kVenue;
+      } else {
+        return usage();
+      }
     } else if (arg == "--instrument" && has_value) {
       if (!parse_u32(argv[++i], opts.instrument_id)) {
         return usage();
@@ -403,7 +475,7 @@ int main(int argc, char** argv) {
     } else if (arg == "--orders" && has_value) {
       opts.orders_path = argv[++i];
     } else if (arg == "--sweep-entry-ns" && has_value) {
-      if (!parse_list(argv[++i], opts.sweep)) {
+      if (!parse_i64_list(argv[++i], opts.sweep)) {
         return usage();
       }
     } else if (arg == "--naked-window") {
@@ -414,6 +486,8 @@ int main(int argc, char** argv) {
       opts.full_remaining = true;
     } else if (arg == "--both-sides") {
       opts.both_sides = true;
+    } else if (arg == "--credit-crossings") {
+      opts.credit_crossings = true;
     } else {
       return usage();
     }
@@ -440,6 +514,27 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "replay_demo: --stop-ticks only means something with --naked-window\n");
     return usage();
   }
+  const bool queue = opts.engine == Engine::kQueue;
+  if (queue && (opts.status_path.empty() || opts.protection_ticks < 0)) {
+    std::fprintf(stderr,
+                 "replay_demo: --engine queue needs --status, which says when an order can "
+                 "rest, and --protection-ticks, which has no default\n");
+    return usage();
+  }
+  if (queue && (opts.full_remaining || opts.both_sides)) {
+    std::fprintf(stderr,
+                 "replay_demo: --full-remaining and --both-sides are the trades-only engine's "
+                 "guesses; the queue engine reads both from the book\n");
+    return usage();
+  }
+  if (!queue && (!opts.status_path.empty() || opts.protection_ticks >= 0 ||
+                 opts.book != BookChoice::kReference || opts.clock != ArrivalClock::kVenue ||
+                 opts.credit_crossings)) {
+    std::fprintf(stderr,
+                 "replay_demo: --status, --protection-ticks, --book, --clock and "
+                 "--credit-crossings belong to --engine queue\n");
+    return usage();
+  }
 
   try {
     DbnReader definitions{std::filesystem::path{opts.definition_path}};
@@ -455,21 +550,28 @@ int main(int argc, char** argv) {
     const std::vector<Order> orders =
         opts.orders_path.empty() ? std::vector<Order>{} : read_orders(opts.orders_path);
 
+    std::vector<StatusMsg> statuses;
+    if (queue) {
+      require_fifo(instrument);
+      statuses =
+          read_status(opts.status_path, DbnReader{std::filesystem::path{opts.path}}.metadata());
+    }
+
     if (!opts.sweep.empty()) {
-      return run_sweep(opts, scale, orders);
+      return queue ? run_queue_sweep(opts, scale, catalog, statuses, orders)
+                   : run_sweep(opts, scale, orders);
     }
 
     const std::vector<Fill> fills =
-        run_once(opts, scale, opts.entry_ns, open_source(opts), orders, opts.stats);
+        queue ? run_queue_once(opts, scale, opts.entry_ns, catalog, statuses, orders,
+                               opts.stats ? "" : nullptr)
+              : run_once(opts, scale, opts.entry_ns, open_source(opts), orders, opts.stats);
 
     if (opts.naked_window) {
       return run_naked_window(opts, scale, fills);
     }
     if (!orders.empty()) {
-      print_fill_header();
-      for (const Fill& f : fills) {
-        print_fill(f);
-      }
+      print_fills(fills, queue);
     }
   } catch (const BookreplayError& e) {
     std::fprintf(stderr, "replay_demo: %s\n", e.what());

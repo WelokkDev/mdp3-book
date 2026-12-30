@@ -12,7 +12,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <sstream>
 #include <string>
+#include <vector>
 
 namespace bookreplay::tools {
 
@@ -33,6 +35,27 @@ inline bool parse_u32(const char* text, std::uint32_t& out) {
   }
   out = static_cast<std::uint32_t>(value);
   return true;
+}
+
+inline bool parse_i64(const char* text, std::int64_t& out) {
+  errno = 0;
+  char* end = nullptr;
+  out = std::strtoll(text, &end, 10);
+  return end != text && *end == '\0' && errno == 0;
+}
+
+/// Comma separated. An empty list is refused.
+inline bool parse_i64_list(const char* text, std::vector<std::int64_t>& out) {
+  std::stringstream stream{text};
+  std::string item;
+  while (std::getline(stream, item, ',')) {
+    std::int64_t value = 0;
+    if (!parse_i64(item.c_str(), value)) {
+      return false;
+    }
+    out.push_back(value);
+  }
+  return !out.empty();
 }
 
 inline void row(std::string& out, const char* key, std::uint64_t value) {

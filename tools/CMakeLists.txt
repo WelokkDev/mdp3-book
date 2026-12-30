@@ -17,3 +17,7 @@ bookreplay_set_warnings(book_diff)
 add_executable(book_oracle book_oracle.cpp)
 target_link_libraries(book_oracle PRIVATE bookreplay::bookreplay)
 bookreplay_set_warnings(book_oracle)
+
+add_executable(fill_shadow fill_shadow.cpp)
+target_link_libraries(fill_shadow PRIVATE bookreplay::bookreplay)
+bookreplay_set_warnings(fill_shadow)

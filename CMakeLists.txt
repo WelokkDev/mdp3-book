@@ -56,6 +56,7 @@ add_library(bookreplay
   src/queue_replay.cpp
   src/replay.cpp
   src/session_gate.cpp
+  src/shadow_validation.cpp
   src/trade_source.cpp
 )
 add_library(bookreplay::bookreplay ALIAS bookreplay)

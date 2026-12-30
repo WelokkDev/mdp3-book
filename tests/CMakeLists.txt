@@ -68,3 +68,37 @@ gtest_discover_tests(bookreplay_allocation_tests
   PROPERTIES LABELS unit
   DISCOVERY_TIMEOUT 60
 )
+
+# The tools are for a licensed corpus that is never in the tree, so nothing
+# would run them. This writes a day a first-in-first-out venue could have
+# published and holds each tool to passing on it, and to having had something
+# to pass on: every tool says "proves nothing" of a run that checked nothing.
+if(BOOKREPLAY_BUILD_TOOLS)
+  add_executable(synthetic_day synthetic_day.cpp)
+  target_include_directories(synthetic_day PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(synthetic_day PRIVATE bookreplay::bookreplay bookreplay::zstd)
+  bookreplay_set_warnings(synthetic_day)
+
+  set(BOOKREPLAY_DAY_DIR ${CMAKE_CURRENT_BINARY_DIR}/synthetic_day_files)
+  set(BOOKREPLAY_BOOK_ARGS
+    ${BOOKREPLAY_DAY_DIR}/day.mbo.dbn
+    --definition ${BOOKREPLAY_DAY_DIR}/day.definition.dbn)
+  set(BOOKREPLAY_CHECK_ARGS
+    ${BOOKREPLAY_BOOK_ARGS} --status ${BOOKREPLAY_DAY_DIR}/day.status.dbn)
+  set(BOOKREPLAY_FILL_ARGS ${BOOKREPLAY_CHECK_ARGS} --instrument 42004177)
+  add_test(NAME tools.synthetic_day COMMAND synthetic_day ${BOOKREPLAY_DAY_DIR})
+  add_test(NAME tools.book_check COMMAND book_check ${BOOKREPLAY_CHECK_ARGS})
+  add_test(NAME tools.book_check_fast COMMAND book_check ${BOOKREPLAY_CHECK_ARGS} --book fast)
+  add_test(NAME tools.book_oracle COMMAND book_oracle ${BOOKREPLAY_BOOK_ARGS})
+  add_test(NAME tools.fill_shadow COMMAND fill_shadow ${BOOKREPLAY_FILL_ARGS})
+  add_test(NAME tools.fill_shadow_fast COMMAND fill_shadow ${BOOKREPLAY_FILL_ARGS} --book fast)
+  set(BOOKREPLAY_TOOL_TESTS
+    tools.book_check tools.book_check_fast tools.book_oracle tools.fill_shadow
+    tools.fill_shadow_fast)
+
+  set_tests_properties(tools.synthetic_day PROPERTIES FIXTURES_SETUP synthetic_day LABELS unit)
+  set_tests_properties(${BOOKREPLAY_TOOL_TESTS} PROPERTIES LABELS unit)
+  set_property(TEST ${BOOKREPLAY_TOOL_TESTS} APPEND PROPERTY FIXTURES_REQUIRED synthetic_day)
+  set_property(TEST ${BOOKREPLAY_TOOL_TESTS} APPEND PROPERTY
+    FAIL_REGULAR_EXPRESSION "proves nothing")
+endif()

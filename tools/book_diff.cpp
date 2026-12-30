@@ -5,11 +5,9 @@
 // same crossed book outside trading hours that the replayed book holds, so
 // gating the comparison on the session would only throw agreement away.
 
-#include "bookreplay/book.hpp"
 #include "bookreplay/dbn.hpp"
 #include "bookreplay/dbn_reader.hpp"
 #include "bookreplay/definition.hpp"
-#include "bookreplay/fast_book.hpp"
 #include "bookreplay/mbp10_diff.hpp"
 
 #include <cstddef>
@@ -238,13 +236,12 @@ int run(const Options& opts) {
   DbnReader mbp10{std::filesystem::path{opts.mbp10_path}};
   require_same_window(mbp10.metadata(), mbo.metadata());
 
-  if (opts.book == BookChoice::kFast) {
-    FastBook book;
-    set_tick_sizes(book, read_catalog(opts.definition_path, mbo.metadata()));
-    return replay(book, mbo, mbp10, opts);
-  }
-  Book book;
-  return replay(book, mbo, mbp10, opts);
+  // Only the fast book needs the definitions, and the reference book is the
+  // one that can run on a day that has none.
+  const InstrumentCatalog catalog = opts.book == BookChoice::kFast
+                                        ? read_catalog(opts.definition_path, mbo.metadata())
+                                        : InstrumentCatalog{};
+  return with_book(opts.book, catalog, [&](auto& book) { return replay(book, mbo, mbp10, opts); });
 }
 
 }  // namespace
