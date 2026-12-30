@@ -574,7 +574,7 @@ TEST(Mbp10Diff, AnNClosedEventIsKeyedOnTheCarriersSequence) {
   b.cancel(101, Side::kBid, px(28999, 3), 7);
   b.none();
   const std::vector<MboMsg> records = b.records();
-  ASSERT_NE(records.back().sequence, records[records.size() - 2].sequence);
+  ASSERT_NE(records.back().sequence, records.at(records.size() - 2).sequence);
 
   const Depth10 after_cancel =
       depth({{px(29000, 0), px(29000, 1), 10, 10, 1, 1}, {kUndefPrice, px(29000, 2), 0, 7, 0, 1}});
@@ -598,7 +598,7 @@ TEST(Mbp10Diff, AnAddAfterAClearStillNamesItsEvent) {
   b.clear();
   b.add(400, Side::kAsk, px(30326, 2), 1).last();
   std::vector<MboMsg> records = b.records();
-  make_live(records[5]);
+  make_live(records.at(5));
 
   // The only shape a live Clear took in five days of NQ. Forgetting what came
   // before a Clear must not stop what comes after it from naming the event.
@@ -617,7 +617,7 @@ TEST(Mbp10Diff, AMutationBeforeAClearNamesNothing) {
   b.clear();
   b.none();
   std::vector<MboMsg> records = b.records();
-  make_live(records[6]);
+  make_live(records.at(6));
 
   // The record names the cancel the Clear overtook.
   const std::vector<Mbp10Msg> venue{venue_snapshot(kFirst, opening_depth()),
