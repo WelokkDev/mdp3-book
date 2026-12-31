@@ -195,6 +195,9 @@ The tool fails on anything unexplained. Faults planted by hand on 2026-08-26:
 | Every other fill counts as ahead | 1,452 |
 | A trade-through is sized as one lot, or as everything | 0, not caught |
 
+`fill_oracle` runs one seeded program of orders over each book. All 310,338
+orders, 612,084 fills and every counter agree.
+
 ## Throughput
 
 On 2026-08-26, 20,131,692 records, one core of an Apple M5 Pro, AppleClang 21,
@@ -258,6 +261,9 @@ two books. `replay_demo --engine queue` runs a script of orders.
 build/release/tools/fill_shadow DAY.mbo.dbn.zst --status DAY.status.dbn.zst \
     --definition DAY.definition.dbn.zst --instrument N
 ```
+
+`fill_oracle` also takes `--protection-ticks`. The figures above use 48, a
+second-hand number for NQ; check the current one.
 
 The corpus is not in the tree, so the test suite runs the tools on a synthetic
 day.

@@ -48,6 +48,7 @@ add_library(bookreplay
   src/definition.cpp
   src/depth.cpp
   src/fast_book.cpp
+  src/fill_oracle.cpp
   src/mbo_source.cpp
   src/mbp10_diff.cpp
   src/order.cpp

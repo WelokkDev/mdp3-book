@@ -13,11 +13,41 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <sstream>
 #include <string>
 
 #include "cli.hpp"
 
 namespace bookreplay::tools {
+
+/// Lines are paired by place, and a missing one reads as empty.
+struct LineDifferences {
+  std::uint64_t count = 0;
+  std::string first_reference;
+  std::string first_candidate;
+};
+
+inline LineDifferences compare_lines(const std::string& reference, const std::string& candidate) {
+  LineDifferences out;
+  std::istringstream in_reference{reference};
+  std::istringstream in_candidate{candidate};
+  while (true) {
+    std::string a;
+    std::string b;
+    const bool has_a = static_cast<bool>(std::getline(in_reference, a));
+    const bool has_b = static_cast<bool>(std::getline(in_candidate, b));
+    if (!has_a && !has_b) {
+      return out;
+    }
+    if (has_a == has_b && a == b) {
+      continue;
+    }
+    if (out.count++ == 0) {
+      out.first_reference = a;
+      out.first_candidate = b;
+    }
+  }
+}
 
 /// Every counter of the accounting, as visit(name, value).
 template <typename Visit>

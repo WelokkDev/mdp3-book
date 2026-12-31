@@ -19,6 +19,8 @@ add_executable(bookreplay_tests
   test_dbn_roundtrip.cpp
   test_definition.cpp
   test_fast_book.cpp
+  test_fill_oracle.cpp
+  test_ghosts.cpp
   test_invariants.cpp
   test_mbo_source.cpp
   test_mbp10_diff.cpp
@@ -33,7 +35,9 @@ add_executable(bookreplay_tests
   test_trade_source.cpp
 )
 
-target_include_directories(bookreplay_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# test_ghosts.cpp tests a header of the tools.
+target_include_directories(bookreplay_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tools)
 # The encoder compresses, so the tests link zstd directly rather than through
 # the library, which only ever decompresses.
 target_link_libraries(bookreplay_tests PRIVATE bookreplay::bookreplay bookreplay::zstd GTest::gtest_main)
@@ -86,15 +90,21 @@ if(BOOKREPLAY_BUILD_TOOLS)
   set(BOOKREPLAY_CHECK_ARGS
     ${BOOKREPLAY_BOOK_ARGS} --status ${BOOKREPLAY_DAY_DIR}/day.status.dbn)
   set(BOOKREPLAY_FILL_ARGS ${BOOKREPLAY_CHECK_ARGS} --instrument 42004177)
+  # Cut to fit a day under a minute long.
+  set(BOOKREPLAY_PROGRAM_ARGS
+    --protection-ticks 2 --horizon-s 2 --limit-every-s 1 --market-every-s 2)
+
   add_test(NAME tools.synthetic_day COMMAND synthetic_day ${BOOKREPLAY_DAY_DIR})
   add_test(NAME tools.book_check COMMAND book_check ${BOOKREPLAY_CHECK_ARGS})
   add_test(NAME tools.book_check_fast COMMAND book_check ${BOOKREPLAY_CHECK_ARGS} --book fast)
   add_test(NAME tools.book_oracle COMMAND book_oracle ${BOOKREPLAY_BOOK_ARGS})
   add_test(NAME tools.fill_shadow COMMAND fill_shadow ${BOOKREPLAY_FILL_ARGS})
   add_test(NAME tools.fill_shadow_fast COMMAND fill_shadow ${BOOKREPLAY_FILL_ARGS} --book fast)
+  add_test(NAME tools.fill_oracle
+    COMMAND fill_oracle ${BOOKREPLAY_FILL_ARGS} ${BOOKREPLAY_PROGRAM_ARGS})
   set(BOOKREPLAY_TOOL_TESTS
     tools.book_check tools.book_check_fast tools.book_oracle tools.fill_shadow
-    tools.fill_shadow_fast)
+    tools.fill_shadow_fast tools.fill_oracle)
 
   set_tests_properties(tools.synthetic_day PROPERTIES FIXTURES_SETUP synthetic_day LABELS unit)
   set_tests_properties(${BOOKREPLAY_TOOL_TESTS} PROPERTIES LABELS unit)
